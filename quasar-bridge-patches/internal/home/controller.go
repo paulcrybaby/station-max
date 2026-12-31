@@ -75,7 +75,7 @@ var serviceFields = map[string][]string{
 func (c *Controller) Entities(ctx context.Context) ([]Entity, error) {
 	domains := c.Domains
 	if len(domains) == 0 {
-		domains = []string{"light", "switch", "climate", "cover", "fan", "vacuum", "media_player"}
+		domains = []string{"light", "switch", "climate", "cover", "fan", "vacuum", "sensor", "binary_sensor", "media_player"}
 	}
 	var entities []Entity
 	seen := map[string]bool{}
@@ -145,9 +145,6 @@ func (c *Controller) Handle(ctx context.Context, text string) (string, error) {
 		return "", err
 	}
 	entities = scopeEntities(text, entities)
-	if len(entities) > 80 {
-		return "Уточните комнату или название устройства: найдено слишком много устройств.", nil
-	}
 	start := time.Now()
 	enriched := make([]Entity, len(entities))
 	visible := make([]bool, len(entities))
@@ -362,7 +359,7 @@ func controlDomains(text string) []string {
 			}
 		}
 	}
-	if strings.Contains(s, "свет") || strings.Contains(s, "ламп") || strings.Contains(s, "люстр") || strings.Contains(s, "гирлянд") || strings.Contains(s, "twinkly") || strings.Contains(s, "твинкли") {
+	if strings.Contains(s, "свет") || strings.Contains(s, "ламп") || strings.Contains(s, "люстр") {
 		add("light", "switch")
 	}
 	if strings.Contains(s, "розет") {
@@ -395,25 +392,20 @@ func scopeEntities(text string, entities []Entity) []Entity {
 	text = strings.ToLower(text)
 	var stems []string
 	for _, e := range entities {
-		sources := append([]string{e.Area, e.Name}, e.Aliases...)
-		for _, source := range sources {
-			for _, word := range strings.FieldsFunc(strings.ToLower(source), func(r rune) bool { return !unicode.IsLetter(r) }) {
-				if word == "этаж" || word == "floor" {
-					continue
-				}
-				runes := []rune(word)
-				if len(runes) < 4 {
-					continue
-				}
-				if len(runes) >= 6 {
-					runes = runes[:len(runes)-2]
-				} else {
-					runes = runes[:len(runes)-1]
-				}
-				stem := string(runes)
-				if strings.Contains(text, stem) && !slices.Contains(stems, stem) {
-					stems = append(stems, stem)
-				}
+		for _, word := range strings.FieldsFunc(strings.ToLower(e.Area), func(r rune) bool { return !unicode.IsLetter(r) }) {
+			if word == "этаж" || word == "floor" {
+				continue
+			}
+			runes := []rune(word)
+			if len(runes) < 3 {
+				continue
+			}
+			if len(runes) >= 6 {
+				runes = runes[:len(runes)-2]
+			}
+			stem := string(runes)
+			if strings.Contains(text, stem) && !slices.Contains(stems, stem) {
+				stems = append(stems, stem)
 			}
 		}
 	}
@@ -423,15 +415,11 @@ func scopeEntities(text string, entities []Entity) []Entity {
 	var out []Entity
 	for _, e := range entities {
 		hay := strings.ToLower(e.Area + " " + e.Name + " " + strings.Join(e.Aliases, " "))
-		all := true
 		for _, stem := range stems {
-			if !strings.Contains(hay, stem) {
-				all = false
+			if strings.Contains(hay, stem) {
+				out = append(out, e)
 				break
 			}
-		}
-		if all {
-			out = append(out, e)
 		}
 	}
 	return out
