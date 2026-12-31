@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -30,8 +31,12 @@ type Controller struct {
 	exposureMu   sync.Mutex
 	guideMu      sync.Mutex
 	guidesLoaded bool
+	bpsKey       string
+	bpsAt        time.Time
 	exposures    map[string]exposureEntry
 }
+
+var bpsKeyRe = regexp.MustCompile(`Acknowledgment key:\s*([A-Za-z0-9._-]+)`)
 type exposureEntry struct {
 	value   bool
 	expires time.Time
@@ -272,7 +277,11 @@ func (c *Controller) Handle(ctx context.Context, text string) (string, error) {
 	var names []string
 	allConfirmed := true
 	for _, a := range plan.Actions {
-		_, err := c.Tools.Call(ctx, "ha_call_service", map[string]any{"domain": a.Domain, "service": a.Service, "entity_id": a.EntityID, "data": a.Data, "wait": true})
+		args := map[string]any{"domain": a.Domain, "service": a.Service, "entity_id": a.EntityID, "data": a.Data, "wait": true}
+		if c.bpsKey != "" {
+			args["BestPracticeKey"] = c.bpsKey
+		}
+		_, err := c.Tools.Call(ctx, "ha_call_service", args)
 		if err != nil {
 			return "", fmt.Errorf("home action failed; no cloud retry: %w", err)
 		}
@@ -476,15 +485,20 @@ func (c *Controller) exposed(ctx context.Context, id string, cached bool) (bool,
 func (c *Controller) guides(ctx context.Context) error {
 	c.guideMu.Lock()
 	defer c.guideMu.Unlock()
-	if c.guidesLoaded {
+	if c.guidesLoaded && time.Since(c.bpsAt) < 10*time.Minute {
 		return nil
 	}
 	for _, args := range []map[string]any{{}, {"file": "references/device-control.md"}} {
-		if _, err := c.Tools.Call(ctx, "ha_get_skill_guide", args); err != nil {
+		raw, err := c.Tools.Call(ctx, "ha_get_skill_guide", args)
+		if err != nil {
 			return err
+		}
+		if m := bpsKeyRe.FindSubmatch(raw); len(m) == 2 {
+			c.bpsKey = string(m[1])
 		}
 	}
 	c.guidesLoaded = true
+	c.bpsAt = time.Now()
 	return nil
 }
 
